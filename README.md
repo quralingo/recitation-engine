@@ -55,7 +55,8 @@ pod; linking the SDK again would duplicate its objects. The helper also adds a
 standard Embed Frameworks copy phase for the SDK's dynamic `QuranLabCore.framework`,
 using Xcode's platform-selected build product with Code Sign On Copy. This embeds
 Core without linking TajweedFormer a second time. It saves those user-project
-changes. With
+changes. The static bridge uses the shared CocoaPods configuration build directory
+so Xcode stages the binary SDK's provenance signature once during Archive. With
 a dynamic pod it keeps linkage on that framework as before. It does not change
 Firebase/GoogleSignIn dependencies, global linkage or linker flags. Do not add a
 second manually copied SDK or engine binary. Add `NSMicrophoneUsageDescription`
@@ -64,6 +65,10 @@ The helper's static/dynamic project structure is tested with Xcodeproj. An offli
 Swift/C/resource link fixture is provided as `ruby test/spm_link_fixture.rb`; run
 it and a real host build to validate linkage in your Xcode environment. See
 docs/ios-static-linkage.md for details and remaining verification limits.
+Check SDK provenance collection with `ruby test/spm_link_fixture.rb --official-sdk --device --archive`;
+add `--reproduce-signature-collision` to verify the old
+per-pod-directory failure. This fixture archive is unsigned; host distribution
+signing must also be verified separately.
 
 Each host needs approved Android/iOS keys for its package/bundle identifiers from
 https://sdk.quranlab.ai. Never publish keys in this package. The official Client

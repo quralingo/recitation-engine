@@ -4,6 +4,14 @@ export const DEFAULT_THRESHOLDS: Readonly<Thresholds> = Object.freeze({
   correctConfidence: .90, incorrectConfidence: .95, maxIncorrectEditRatio: .34,
 });
 
+// A heard segment at the live end of the stream (often a breath) only counts
+// as an attempt at a word when it is reasonably close to it; otherwise it
+// stays unmatched until more audio or the final result arrives.
+export const TRAILING_PAIR_MAX = 0.5;
+// Close an exactly matched last word once the decoder has settled it and this
+// much more audio has arrived with no new tokens.
+export const TRAILING_QUIET_MS = 600;
+
 export function thresholds(input: Partial<Thresholds> = {}): Thresholds {
   const t = { ...DEFAULT_THRESHOLDS, ...input };
   for (const value of Object.values(t)) {
@@ -56,7 +64,12 @@ function align(expected: readonly ExpectedWord[], decoded: Decoded,
     const candidates: [number, string, number][] = [];
     if (i) candidates.push([costs[i - 1]![j]! + 1, 'delete', ways[i - 1]![j]!]);
     if (j) candidates.push([costs[i]![j - 1]! + 1, 'insert', ways[i]![j - 1]!]);
-    if (i && j) candidates.push([costs[i - 1]![j - 1]! + distance(i - 1, j - 1), 'pair', ways[i - 1]![j - 1]!]);
+    if (i && j) {
+      const d = distance(i - 1, j - 1);
+      // A one-sound trailing segment (a breath) stays unmatched even in the final result.
+      if (j < m || d <= TRAILING_PAIR_MAX || (decoded.isFinal && heard[j - 1]!.tokens.length > 1))
+        candidates.push([costs[i - 1]![j - 1]! + d, 'pair', ways[i - 1]![j - 1]!]);
+    }
     const best = Math.min(...candidates.map(c => c[0]));
     const winners = candidates.filter(c => Math.abs(c[0] - best) < 1e-9);
     costs[i]![j] = best; ops[i]![j] = winners[0]![1];
@@ -99,17 +112,28 @@ function align(expected: readonly ExpectedWord[], decoded: Decoded,
 
 /** Recover boundaries from exact reference anchors and actual pauses, never
  * from a guessed Arabic transcription. An error must not disable later anchors.
- * endMs is supplied only after SDK VAD reports an utterance end; CTC token
- * timestamp gaps can be sustained vowels and must never stand in for silence.
+ * endMs is supplied only after SDK VAD reports an utterance end. A settled,
+ * exact tail may also close after enough subsequent audio without new phones;
+ * internal timestamp gaps alone can be sustained vowels, not silence.
  */
-function exactBoundaries(expected: readonly ExpectedWord[], decoded: Decoded, bar: number | null, endMs?: number): Decoded {
+function exactBoundaries(expected: readonly ExpectedWord[], decoded: Decoded, bar: number | null, endMs?: number,
+  audioEndMs?: number): Decoded {
   if (bar === null || !decoded.tokens.length) return decoded;
   // SDK VAD has already established silence. Do not require a second delay.
   const paused = endMs !== undefined && Number.isFinite(endMs) &&
     endMs >= decoded.tokens.at(-1)!.lastMs && decoded.settled >= decoded.tokens.length;
+  // Also handle absent/delayed VAD events while audio continues arriving.
+  const lastToken = decoded.tokens.at(-1)!;
+  const quiet = audioEndMs !== undefined && Number.isFinite(audioEndMs) && lastToken.id !== bar &&
+    decoded.settled >= decoded.tokens.length && audioEndMs - lastToken.lastMs >= TRAILING_QUIET_MS;
   if (decoded.tokens.some(t => t.id === bar)) {
     const last = decoded.tokens.at(-1)!;
-    if (!paused || last.id === bar) return decoded;
+    let lastBar = -1;
+    decoded.tokens.forEach((t, i) => { if (t.id === bar) lastBar = i; });
+    const tail = decoded.tokens.slice(lastBar + 1).map(t => t.name);
+    const tailExact = quiet && expected.some(word => word.phonemes.length === tail.length &&
+      word.phonemes.every((phone, i) => phone === tail[i]));
+    if ((!paused && !tailExact) || last.id === bar) return decoded;
     return { ...decoded, tokens: [...decoded.tokens, { ...last, id: bar, name: '|', confidence: null }],
       settled: decoded.settled + 1 };
   }
@@ -133,14 +157,15 @@ function exactBoundaries(expected: readonly ExpectedWord[], decoded: Decoded, ba
     }
   }
   if (paused) boundaries.add(decoded.tokens.length);
+  const closeTail = paused || (quiet && boundaries.has(decoded.tokens.length));
   const tokens: Token[] = [];
   let settled = 0;
   decoded.tokens.forEach((token, i) => {
     tokens.push(token);
     if (i < decoded.settled) settled++;
-    if (boundaries.has(i + 1) && (i + 1 < decoded.tokens.length || decoded.isFinal || paused)) {
+    if (boundaries.has(i + 1) && (i + 1 < decoded.tokens.length || decoded.isFinal || closeTail)) {
       tokens.push({ ...token, id: bar, name: '|', confidence: null });
-      if (i + 1 < decoded.settled || decoded.isFinal || paused) settled++;
+      if (i + 1 < decoded.settled || decoded.isFinal || closeTail) settled++;
     }
   });
   return { ...decoded, tokens, settled };
@@ -148,8 +173,8 @@ function exactBoundaries(expected: readonly ExpectedWord[], decoded: Decoded, ba
 
 /** Tentative phones cannot influence a committed alignment. */
 export function alignWords(expected: readonly ExpectedWord[], decoded: Decoded,
-  bar: number | null, config: Thresholds = DEFAULT_THRESHOLDS, endMs?: number): WordFeedback[] {
-  decoded = exactBoundaries(expected, decoded, bar, endMs);
+  bar: number | null, config: Thresholds = DEFAULT_THRESHOLDS, endMs?: number, audioEndMs?: number): WordFeedback[] {
+  decoded = exactBoundaries(expected, decoded, bar, endMs, audioEndMs);
   const full = align(expected, decoded, bar, config);
   if (decoded.isFinal) return full;
   let lastBoundary = -1;
@@ -166,11 +191,12 @@ export function alignWords(expected: readonly ExpectedWord[], decoded: Decoded,
 
 /** Locate one retry word among optional spoken neighbours; never grade neighbours. */
 export function alignFocusedWord(expected: readonly ExpectedWord[], targetId: string,
-  decoded: Decoded, bar: number | null, config: Thresholds = DEFAULT_THRESHOLDS, endMs?: number): WordFeedback[] {
+  decoded: Decoded, bar: number | null, config: Thresholds = DEFAULT_THRESHOLDS, endMs?: number,
+  audioEndMs?: number): WordFeedback[] {
   const target = expected.find(word => word.id === targetId)!;
-  const bounded = exactBoundaries(expected, decoded, bar, endMs);
+  const bounded = exactBoundaries(expected, decoded, bar, endMs, audioEndMs);
   const heard = split(bounded, bar);
-  if (!heard.length) return alignWords([target], decoded, bar, config, endMs);
+  if (!heard.length) return alignWords([target], decoded, bar, config, endMs, audioEndMs);
   const candidates = heard.map(word => ({ word, cost: editDistance(target.phonemes, word.tokens.map(t => t.name)) /
     Math.max(target.phonemes.length, word.tokens.length, 1) }));
   const best = Math.min(...candidates.map(candidate => candidate.cost));

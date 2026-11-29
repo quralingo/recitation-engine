@@ -74,9 +74,10 @@ Dir.mktmpdir('recitation-static-tests-') do |dir|
   assert(pods.root_object.package_references.size == 1 && app.root_object.package_references.empty?, 'SDK owned only by pod project')
   assert(target.package_product_dependencies.size == 1, 'Static pod still needs SDK compile dependency')
   assert(target.build_configurations.all? { |c| c.build_settings['MACH_O_TYPE'] == 'staticlib' }, 'Preserve static linkage')
+  assert(target.build_configurations.all? { |c| c.build_settings['CONFIGURATION_BUILD_DIR'] == '${PODS_CONFIGURATION_BUILD_DIR}' }, 'Stage SPM binary signatures once in the shared build directory')
   assert(phone.build_configurations.map { |c| c.build_settings['OTHER_LDFLAGS'] } == linker_before, 'Do not change ObjC linker flags')
   target.build_configurations.each_with_index do |c, i|
-    settings_before[i].each { |k, v| assert(c.build_settings[k] == v, "Unrelated pod setting changed: #{k}") unless k == 'SWIFT_INCLUDE_PATHS' }
+    settings_before[i].each { |k, v| assert(c.build_settings[k] == v, "Unrelated pod setting changed: #{k}") unless ['SWIFT_INCLUDE_PATHS', 'CONFIGURATION_BUILD_DIR'].include?(k) }
   end
   reopened = Xcodeproj::Project.open(app.path)
   saved = reopened.targets.find { |t| t.name == 'Phone' }

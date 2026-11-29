@@ -202,7 +202,7 @@ export class RecitationEngine {
     s.lastChunk = chunk;
     // Bound alignment memory/work for long or unrelated recitations; keep raw output intact.
     const words = chunk.decoded.tokens.length <= 4096
-      ? (s.options.focusWordId ? alignFocusedWord(s.words, s.options.focusWordId, chunk.decoded, this.model?.wordBar ?? null, thresholds(s.options.thresholds), s.speechEndedAt) : alignWords(s.words, chunk.decoded, this.model?.wordBar ?? null, thresholds(s.options.thresholds), s.speechEndedAt))
+      ? (s.options.focusWordId ? alignFocusedWord(s.words, s.options.focusWordId, chunk.decoded, this.model?.wordBar ?? null, thresholds(s.options.thresholds), s.speechEndedAt, chunk.endMs) : alignWords(s.words, chunk.decoded, this.model?.wordBar ?? null, thresholds(s.options.thresholds), s.speechEndedAt, chunk.endMs))
       : s.words.map(w => ({ id: w.id, text: w.text, state: 'uncertain' as const, committed: false,
           confidence: null, startMs: null, endMs: null, expectedPhonemes: w.phonemes,
           recognizedPhonemes: [], reason: 'alignment_ambiguous' as const }));

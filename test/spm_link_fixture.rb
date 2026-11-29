@@ -36,7 +36,12 @@ pod = project.new_target(:framework, 'QuralingoRecitation', :ios, '15.1')
 app = project.new_target(:application, 'FixtureApp', :ios, '15.1')
 pod.source_build_phase.add_file_reference(project.main_group.new_file('Bridge.swift'))
 app.source_build_phase.add_file_reference(project.main_group.new_file('main.swift'))
-pod.build_configurations.each { |c| c.build_settings['MACH_O_TYPE'] = 'staticlib' }
+pod.build_configurations.each do |c|
+  c.build_settings['MACH_O_TYPE'] = 'staticlib'
+  c.build_settings['SKIP_INSTALL'] = 'YES'
+  c.build_settings['PODS_CONFIGURATION_BUILD_DIR'] = '$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)'
+  c.build_settings['CONFIGURATION_BUILD_DIR'] = '$(PODS_CONFIGURATION_BUILD_DIR)/QuralingoRecitation'
+end
 [pod, app].each do |target|
   target.build_configurations.each do |config|
     config.build_settings.merge!('SWIFT_VERSION' => '5.0', 'DEFINES_MODULE' => 'YES',
@@ -45,6 +50,9 @@ pod.build_configurations.each { |c| c.build_settings['MACH_O_TYPE'] = 'staticlib
   end
 end
 app.add_dependency(pod)
+app.build_configurations.each do |c|
+  c.build_settings['FRAMEWORK_SEARCH_PATHS'] = ['$(inherited)', '$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)/QuralingoRecitation']
+end
 app.frameworks_build_phase.add_file_reference(pod.product_reference)
 pod_info = Struct.new(:pod_name).new('QuralingoRecitation')
 aggregate = Struct.new(:pod_targets, :user_project, :user_targets).new([pod_info], project, [app])
@@ -53,6 +61,9 @@ plist_phase = app.new_shell_script_build_phase('[CP-User] [RNFB] Core Configurat
 plist_phase.input_paths = ['$(BUILT_PRODUCTS_DIR)/$(INFOPLIST_PATH)']
 plist_phase.shell_script = '/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "${BUILT_PRODUCTS_DIR}/${INFOPLIST_PATH}" >/dev/null'
 quralingo_recitation_spm(installer)
+if ARGV.include?('--reproduce-signature-collision')
+  pod.build_configurations.each { |c| c.build_settings['CONFIGURATION_BUILD_DIR'] = '$(PODS_CONFIGURATION_BUILD_DIR)/QuralingoRecitation' }
+end
 if ARGV.include?('--reproduce-embedding-cycle')
   embed = app.copy_files_build_phases.find { |p| p.name == QuralingoRecitationSPM::EMBED_PHASE }
   app.build_phases.delete(embed)
@@ -87,8 +98,13 @@ ok = system({ 'CLANG_MODULE_CACHE_PATH' => File.join(cache, 'Clang'),
   '-sdk', ARGV.include?('--device') ? 'iphoneos' : 'iphonesimulator',
   '-destination', ARGV.include?('--device') ? 'generic/platform=iOS' : 'generic/platform=iOS Simulator',
   '-derivedDataPath', File.join(root, 'DerivedData'), '-packageCachePath', File.join(cache, 'Packages'),
-  'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO', 'build', out: log, err: [:child, :out])
+  'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO',
+  *(ARGV.include?('--archive') ? ['-archivePath', File.join(root, 'Fixture.xcarchive'), 'archive'] : ['build']), out: log, err: [:child, :out])
 unless ok
+  if ARGV.include?('--reproduce-signature-collision') && File.read(log).include?('already exists') && File.read(log).include?('QuranLabCore.xcframework-ios.signature')
+    puts 'Reproduced duplicate SDK provenance signature archive failure'
+    exit 0
+  end
   if ARGV.include?('--reproduce-embedding-cycle') && File.read(log).include?('Cycle inside')
     puts 'Reproduced late framework embedding / Info.plist script dependency cycle'
     exit 0
@@ -100,21 +116,31 @@ unless ok
   warn File.readlines(log).grep(/error:|failed|BUILD FAILED/).last(15).join
   abort 'Offline static-link fixture did not build; inspect the log above'
 end
+raise 'Signature collision negative control unexpectedly archived' if ARGV.include?('--reproduce-signature-collision')
 raise 'Late embedding negative control unexpectedly built' if ARGV.include?('--reproduce-embedding-cycle')
 raise 'Beta.3 negative control unexpectedly linked' if ARGV.include?('--reproduce-beta3')
 archive = Dir.glob(File.join(root, 'DerivedData', 'Build', 'Products', '**', 'QuralingoRecitation.framework', 'QuralingoRecitation')).first
+archive ||= Dir.glob(File.join(root, 'DerivedData', 'Build', 'Intermediates.noindex', 'ArchiveIntermediates', '**', 'QuralingoRecitation.framework', 'QuralingoRecitation')).first if ARGV.include?('--archive')
 raise 'Static archive not built' unless archive
 members = IO.popen(['xcrun', 'ar', '-t', archive], &:read).lines.map(&:strip)
 raise 'SDK must be archived once by the pod' unless members.count('TajweedFormer.o') == 1 && members.count(official ? 'COpus.o' : 'CProbe.o') == 1
 product = Dir.glob(File.join(root, 'DerivedData', 'Build', 'Products', '*', 'FixtureApp.app')).first
+product = File.join(root, 'Fixture.xcarchive', 'Products', 'Applications', 'FixtureApp.app') if ARGV.include?('--archive')
 raise 'SPM resource bundle did not reach the app' unless product && (official || Dir.glob(File.join(product, '**', 'probe.txt')).any?)
 raise 'SDK privacy manifest did not reach the app' unless Dir.glob(File.join(product, '**', 'PrivacyInfo.xcprivacy')).any?
 if official
+  if ARGV.include?('--archive')
+    signatures = Dir.glob(File.join(root, 'Fixture.xcarchive', 'Signatures', 'QuranLabCore.xcframework-ios.signature'))
+    raise 'Archive must retain the SDK provenance signature' unless signatures.size == 1
+  end
   core = File.join(product, 'Frameworks', 'QuranLabCore.framework', 'QuranLabCore')
   raise 'Dynamic QuranLabCore did not reach the app' unless File.file?(core)
   raise 'Embedded Core is not a dynamic library' unless IO.popen(['xcrun', 'otool', '-hv', core], &:read).include?('DYLIB')
 end
 images = [File.join(product, 'FixtureApp')] + Dir.glob(File.join(product, '*.debug.dylib'))
+if ARGV.include?('--archive')
+  images = [File.join(root, 'Fixture.xcarchive', 'dSYMs', 'FixtureApp.app.dSYM', 'Contents', 'Resources', 'DWARF', 'FixtureApp')]
+end
 symbols = images.map { |image| IO.popen(['xcrun', 'nm', '-g', image], &:read) }.join("\n")
 symbol = official ? '_opus_encode_float' : '_recitation_core_probe'
 raise 'C SDK symbol must link exactly once' unless symbols.lines.count { |line| line.split.last == symbol } == 1

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.0-beta.14
+
+- Complete settled, exactly matched trailing words after 600 ms of subsequent
+  audio without new phonemes, including focused retries and streams without
+  VAD speech-end events. Tentative and inexact tails keep waiting.
+- Avoid assigning unrelated trailing breath-like fragments to the next expected
+  word or making earlier corrections ambiguous; retain close-attempt and final
+  multi-phoneme grading behavior.
+- Move the mobile timing-patch regressions into the package suite and cover
+  streaming engine audio-time forwarding.
+
+## 0.1.0-beta.13
+
+- Build the static iOS bridge in the shared CocoaPods configuration directory,
+  preventing duplicate QuranLabCore XCFramework provenance signatures during
+  Archive. Preserve the SDK signature and existing signing configuration.
+- Exercise real SDK archives and the old per-pod-directory collision in the
+  native integration fixture.
+
 ## 0.1.0-beta.12
 
 - Position Core embedding before post-resource scripts that read the processed

@@ -139,6 +139,11 @@ def quralingo_recitation_spm(installer)
     # is needed. The defect was the ADDITIONAL product on the app target.
     QuralingoRecitationSPM.attach(project, target, link: !static)
     next unless static
+    # CocoaPods' per-pod output directory makes Xcode stage the same signed
+    # XCFramework twice, then collide collecting provenance during Archive.
+    target.build_configurations.each do |config|
+      config.build_settings['CONFIGURATION_BUILD_DIR'] = '${PODS_CONFIGURATION_BUILD_DIR}'
+    end
     hosts.each do |host_project, host_target|
       QuralingoRecitationSPM.remove_host_link(host_project, host_target)
       QuralingoRecitationSPM.remove_resource_copy_phases(host_target)

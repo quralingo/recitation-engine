@@ -74,14 +74,27 @@ test('failed native start releases lifecycle state', async () => {
   await engine.start({ expected }); await engine.cancel();
 });
 
-test('only a VAD speech end can close the final streaming word, not an old CTC timestamp', async () => {
+test('VAD can close a settled final word before the quiet-audio threshold', async () => {
   const { engine } = await ready();
   const results = [];
   engine.onResult(result => results.push(result));
   const id = await engine.start({ expected, source: 'external', endOnSilenceMs: 0 });
-  engine.acceptChunk({ ...chunk(id), endMs: 5000 });
+  engine.acceptChunk({ ...chunk(id), endMs: 500 });
   assert.equal(results.at(-1).words[0].state, 'pending');
   engine.acceptEvent({ sessionId: id, type: 'speechEnded', atMs: 5000, silenceMs: 1520 });
+  assert.equal(results.at(-1).words[0].state, 'correct');
+  assert.equal(results.at(-1).decoded.isFinal, false);
+  await engine.pushAudio([0]);
+});
+
+test('quiet audio closes an exact settled tail without a VAD end or stopping capture', async () => {
+  const { engine } = await ready();
+  const results = [];
+  engine.onResult(result => results.push(result));
+  const id = await engine.start({ expected, source: 'external', endOnSilenceMs: 0 });
+  engine.acceptChunk({ ...chunk(id), endMs: 639 });
+  assert.equal(results.at(-1).words[0].state, 'pending');
+  engine.acceptChunk({ ...chunk(id), index: 1, endMs: 640 });
   assert.equal(results.at(-1).words[0].state, 'correct');
   assert.equal(results.at(-1).decoded.isFinal, false);
   await engine.pushAudio([0]);
