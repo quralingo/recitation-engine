@@ -22,15 +22,20 @@ const variants = (word: ExpectedWord) => [word.phonemes, ...(word.forms ?? []).m
 interface Pauses { after: ReadonlySet<number>; before: ReadonlySet<number> }
 function pauses(decoded: Decoded, bar: number | null, endMs?: number, audioEndMs?: number): Pauses {
   const after = new Set<number>(), before = new Set<number>();
-  const phones = decoded.tokens.map((token, index) => ({ token, index })).filter(p => p.token.id !== bar);
-  const settled = decoded.settled >= decoded.tokens.length;
-  phones.forEach(({ token, index }, k) => {
-    const previous = phones[k - 1], next = phones[k + 1];
-    if (!previous || token.firstMs - previous.token.lastMs >= PAUSE_GAP_MS) before.add(index);
-    if (next ? next.token.firstMs - token.lastMs >= PAUSE_GAP_MS : decoded.isFinal || settled && (
-      (endMs !== undefined && Number.isFinite(endMs) && endMs >= token.lastMs) ||
-      (audioEndMs !== undefined && Number.isFinite(audioEndMs) && audioEndMs - token.lastMs >= TRAILING_QUIET_MS))) after.add(index);
-  });
+  const tokens = decoded.tokens;
+  let previous = -1;
+  for (let index = 0; index < tokens.length; index++) {
+    if (tokens[index]!.id === bar) continue;
+    const gap = previous < 0 ? Infinity : tokens[index]!.firstMs - tokens[previous]!.lastMs;
+    if (gap >= PAUSE_GAP_MS) { before.add(index); if (previous >= 0) after.add(previous); }
+    previous = index;
+  }
+  if (previous >= 0) {
+    const last = tokens[previous]!;
+    const settled = decoded.settled >= tokens.length;
+    if (decoded.isFinal || settled && ((endMs !== undefined && Number.isFinite(endMs) && endMs >= last.lastMs) ||
+      (audioEndMs !== undefined && Number.isFinite(audioEndMs) && audioEndMs - last.lastMs >= TRAILING_QUIET_MS))) after.add(previous);
+  }
   return { after, before };
 }
 function pauseFormFits(kind: WordFormKind, heard: HeardWord, pause: Pauses): boolean {
@@ -83,9 +88,15 @@ function align(expected: readonly ExpectedWord[], decoded: Decoded,
   const ways = Array.from({length: n + 1}, () => new Array<number>(m + 1).fill(0));
   const ops = Array.from({length: n + 1}, () => new Array<string>(m + 1).fill(''));
   costs[0]![0] = 0; ways[0]![0] = 1;
-  // Pairing only: a word heard in any of its forms belongs to that word. Judging is stricter.
-  const distance = (i: number, j: number) => Math.min(...variants(expected[i]!).map(phonemes =>
-    editDistance(phonemes, heard[j]!.tokens.map(t => t.name)) / Math.max(phonemes.length, heard[j]!.tokens.length, 1)));
+  // Pairing uses connected phonemes: a pause form is within a sound or two of its word, so
+  // it pairs the same way, and comparing every form here would double the per-chunk cost.
+  const heardNames = heard.map(h => h.tokens.map(t => t.name));
+  const distance = (i: number, j: number) => editDistance(expected[i]!.phonemes, heardNames[j]!) /
+    Math.max(expected[i]!.phonemes.length, heardNames[j]!.length, 1);
+  // How many expected words can be pronounced as each exact sequence (connected or pause form).
+  const spellings = new Map<string, number>();
+  for (const word of expected) for (const key of new Set(variants(word).map(v => v.join('\u0001'))))
+    spellings.set(key, (spellings.get(key) ?? 0) + 1);
   for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
     if (!i && !j) continue;
     const candidates: [number, string, number][] = [];
@@ -131,7 +142,7 @@ function align(expected: readonly ExpectedWord[], decoded: Decoded,
     const matchedForm = same(word.phonemes, heardNames) ? undefined
       : word.forms?.find(form => same(form.phonemes, heardNames) && pauseFormFits(form.kind, h, pause))?.kind;
     const ratio = matchedForm ? 0 : editDistance(word.phonemes, heardNames) / Math.max(word.phonemes.length, 1);
-    const exactUnique = ratio === 0 && expected.filter(w => variants(w).some(v => same(v, heardNames))).length === 1;
+    const exactUnique = ratio === 0 && spellings.get(heardNames.join('\u0001')) === 1;
     const state = ambiguous && !exactUnique ? 'uncertain' : base.confidence === null ? 'uncertain'
       : ratio === 0 && base.confidence >= config.correctConfidence ? 'correct'
       : ratio > 0 && ratio <= config.maxIncorrectEditRatio && base.confidence >= config.incorrectConfidence ? 'incorrect' : 'uncertain';
