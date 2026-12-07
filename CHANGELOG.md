@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0
+
+First stable release. Same runtime behavior as 0.1.0-beta.14.
+
+- Stable public API under semver; published to npm `latest`.
+- Package metadata (keywords, homepage, issues) and README status badges.
+- CI: retire the beta.3 duplicate-symbol negative control (current Xcode
+  linkers no longer reproduce it; kept as a manual fixture flag). All
+  positive iOS link, embedding and archive fixtures still run.
+
 ## 0.1.0-beta.14
 
 - Complete settled, exactly matched trailing words after 600 ms of subsequent

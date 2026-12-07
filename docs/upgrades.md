@@ -43,8 +43,12 @@ From an authenticated environment after native validation:
 npm install
 npm test
 npm pack --dry-run
-npm publish --access public --tag beta
+npm publish --access public            # stable release -> latest
+npm publish --access public --tag beta # pre-release only
 ```
+
+Tag the release commit with the bare version (the podspec uses `s.version` as the
+Git tag), e.g. `git tag 1.0.0 && git push origin 1.0.0`.
 
 Keep LICENSE and NOTICE in the tarball, inspect its file list, exclude keys/model
 files/build caches, and tag the published source version. There is intentionally

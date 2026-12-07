@@ -70,6 +70,8 @@ if ARGV.include?('--reproduce-embedding-cycle')
   app.build_phases << embed
 end
 # Negative control: retaining the product on both targets is precisely beta.3.
+# Manual only: Xcode 26+ linkers no longer report this duplicate symbol, so the
+# control cannot reproduce there and is not run in CI.
 QuralingoRecitationSPM.attach(project, app, link: true) if ARGV.include?('--reproduce-beta3')
 # Substitute an offline local SPM product with Swift, C and resources for the
 # remote SDK. Only test fixture references are changed, never the shipped helper.

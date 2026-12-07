@@ -1,5 +1,17 @@
 # @quranlingoapp/recitation
 
+[![npm version](https://img.shields.io/npm/v/@quranlingoapp/recitation.svg)](https://www.npmjs.com/package/@quranlingoapp/recitation)
+[![npm downloads](https://img.shields.io/npm/dm/@quranlingoapp/recitation.svg)](https://www.npmjs.com/package/@quranlingoapp/recitation)
+[![Package checks](https://github.com/quralingo/recitation-engine/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/quralingo/recitation-engine/actions/workflows/check.yml)
+[![License: NPL-1.2](https://img.shields.io/badge/license-NPL--1.2%20(no--profit)-blue.svg)](./LICENSE)
+[![Platforms](https://img.shields.io/badge/platforms-iOS%20%7C%20Android-lightgrey.svg)](#install)
+[![TypeScript](https://img.shields.io/badge/types-TypeScript-3178c6.svg)](./src)
+
+[npm](https://www.npmjs.com/package/@quranlingoapp/recitation) ·
+[GitHub](https://github.com/quralingo/recitation-engine) ·
+[Changelog](./CHANGELOG.md) ·
+[Issues](https://github.com/quralingo/recitation-engine/issues)
+
 Independent, typed React Native wrapper for **Quran Lab TajweedFormer V4**.
 Streams phoneme transcription, timing, confidence and raw Tajweed heads on the
 device, with conservative expected-word feedback. No application UI, app analytics,
@@ -336,8 +348,8 @@ npm pack --dry-run
 
 See example/usage.ts for microphone and existing-stream integration. Native
 validation and publishing steps are in docs/validation.md and docs/upgrades.md.
-This workspace contains the source package; no npm release or GitHub push has been
-performed. Publish only after real host builds and device validation pass.
+Stable releases are published to npm under the `latest` tag; pre-releases use
+`beta`. Versions follow semver, and each release is tagged in Git (e.g. `1.0.0`).
 
 ## Downloadable letter feedback
 

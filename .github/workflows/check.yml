@@ -1,11 +1,15 @@
 name: Package checks
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 jobs:
   types-and-tests:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: '22'
       - run: npm install --ignore-scripts --legacy-peer-deps
@@ -15,7 +19,7 @@ jobs:
   apple-project-wiring:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'
@@ -23,7 +27,6 @@ jobs:
       - run: ruby test/spm_test.rb
       - run: ruby test/spm_static_test.rb
       - run: ruby test/spm_link_fixture.rb
-      - run: ruby test/spm_link_fixture.rb --reproduce-beta3
       - run: ruby test/spm_link_fixture.rb --official-sdk
       - run: ruby test/spm_link_fixture.rb --official-sdk --device
       - run: swiftc -frontend -parse ios/RecitationModule.swift
