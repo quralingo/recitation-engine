@@ -92,19 +92,19 @@ export class RecitationEngine {
         if (!Number.isInteger(endOnSilenceMs) || (endOnSilenceMs !== 0 && (endOnSilenceMs < 500 || endOnSilenceMs > 60000))) throw new Error('endOnSilenceMs must be 0 or 500..60000');
         let words: ExpectedWord[];
         if (Array.isArray(options.expected)) {
-          words = options.expected.map(w => ({ ...w, phonemes: [...w.phonemes] }));
+          words = options.expected.map(w => copyWord(w));
         } else if ('kind' in options.expected && options.expected.kind === 'exercise') {
           if (!options.expected.id?.trim()) throw new Error('Exercise id is required');
           const exercise = options.expected as ExpectedExercise;
           if (exercise.focus?.some(f => !['ghunna', 'gemination', 'qalqalah', 'madd', 'phonemes'].includes(f))) throw new Error('Unknown exercise focus');
-          words = exercise.words.map(w => ({ ...w, phonemes: [...w.phonemes] }));
+          words = exercise.words.map(w => copyWord(w));
         } else {
           const ayah = options.expected as import('./types').ExpectedAyah;
           if (!Number.isInteger(ayah.surah) || !Number.isInteger(ayah.ayah) || ayah.surah < 1 || ayah.surah > 114 || ayah.ayah < 1) throw new Error('Invalid ayah');
           if (ayah.reading && ayah.reading !== 'ayah-end') throw new Error('Unsupported reading context');
           if (this.referenceProvider) {
             const resolved = await this.referenceProvider.resolveAyah(ayah, model);
-            words = resolved.map(w => ({ ...w, phonemes: [...w.phonemes] }));
+            words = resolved.map(w => copyWord(w));
           } else {
             if (!model.referenceAvailable) throw new Error('reference_missing: register bundled Hafs data or supply verified phonemes');
             const phones = await this.bridge.reference(ayah.surah, ayah.ayah);
@@ -118,6 +118,10 @@ export class RecitationEngine {
         const vocabulary = new Set(model.tokens.filter((_, i) => i !== model.blank && i !== model.wordBar));
         for (const w of words) {
           if (!w.id || ids.has(w.id) || !w.phonemes.length || w.phonemes.some(p => !vocabulary.has(p))) throw new Error('Words need unique ids and nonempty phonemes from the model vocabulary (no blank or word bars)');
+          if (w.forms !== undefined && (!Array.isArray(w.forms) || w.forms.length > 3 ||
+              new Set(w.forms.map(f => f?.kind)).size !== w.forms.length || w.forms.some(f => !f ||
+              !['stop', 'start', 'isolated'].includes(f.kind) || !Array.isArray(f.phonemes) || !f.phonemes.length ||
+              f.phonemes.some((p: string) => !vocabulary.has(p))))) throw new Error('Word forms need distinct stop/start/isolated kinds and nonempty phonemes from the model vocabulary');
           ids.add(w.id);
         }
         if (options.focusWordId !== undefined && !words.some(word => word.id === options.focusWordId)) throw new Error('Unknown focusWordId');
@@ -226,6 +230,13 @@ export class RecitationEngine {
 }
 
 /** Convert existing signed 16-bit little-endian PCM buffers to the SDK's float samples. */
+function copyWord(w: ExpectedWord): ExpectedWord {
+  const { forms, ...rest } = w;
+  return { ...rest, phonemes: [...w.phonemes],
+    ...(forms === undefined ? {} : { forms: Array.isArray(forms) ? forms.map(f => f && ({ kind: f.kind,
+      phonemes: Array.isArray(f.phonemes) ? [...f.phonemes] : f.phonemes })) : forms }) };
+}
+
 export function pcm16leToFloat32(bytes: Uint8Array): Float32Array {
   if (bytes.byteLength % 2) throw new Error('PCM16 buffer must have an even byte length');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

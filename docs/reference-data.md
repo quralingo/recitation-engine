@@ -65,12 +65,18 @@ coordinates. `textSha256` identifies that ayah string. Synthetic/merged phones c
 share source spans. This sidecar helps inspect/match positions, not certify a
 one-letter/one-sound relationship. Preserve host display words independently.
 
-The first dataset supports one reading policy: start at the ayah's beginning,
+The connected word arrays follow one reading policy: start at the ayah's beginning,
 connect its interior words, stop at its end. It uses the default upstream Hafs
-configuration recorded in the manifest. Alternate transmitted choices, arbitrary
-stops, rawm/ishmam forms, isolated-word prompts and cross-ayah joins need separately
-generated references. In particular, slicing these word arrays does not regenerate
-ibtida/waqf effects at the new boundaries. The provider deliberately has no range
+configuration recorded in the manifest. Slicing these arrays does not regenerate
+ibtida/waqf effects at new boundaries, so each surah file also has an optional
+`forms` map, rendered by the pinned upstream `phonemize(..., waqf=WaqfSpec(stops))`:
+for every word, its form when the reciter stops after it (kind 0), starts at it
+(kind 1) and says it alone (kind 2), stored only when it differs from the connected
+word and from the word's other forms. Each entry is
+`[wordIndex, kind, keepPrefix, keepSuffix, ...middleTokenIds]` relative to the
+connected IDs. The manifest counts them (`stopForms`, `startForms`, `isolatedForms`).
+Alternate transmitted choices, rawm/ishmam forms and cross-ayah joins still need
+separately generated references. The provider deliberately has no range
 or crop option. Longer ayat may exceed the engine's existing 256-word / 2048-phone
 session bounds; raise limits only after profiling or use properly generated segments.
 

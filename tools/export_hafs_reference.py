@@ -18,6 +18,61 @@ def write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
 
 
+# Pause forms are rendered by the pinned upstream engine with a real mid-ayah stop
+# (WaqfSpec), never by trimming the connected arrays. Encoding, relative to the
+# connected word: [wordIndex, kind, keepPrefix, keepSuffix, ...middleTokenIds],
+# kind 0 = stop after the word, 1 = start at the word, 2 = word said alone.
+FORM_KINDS = ('stop', 'start', 'isolated')
+
+
+def encode_form(word_index, kind, canonical, form, index):
+    prefix = 0
+    while prefix < min(len(canonical), len(form)) and canonical[prefix] == form[prefix]:
+        prefix += 1
+    suffix = 0
+    while (suffix < min(len(canonical), len(form)) - prefix and
+           canonical[len(canonical) - 1 - suffix] == form[len(form) - 1 - suffix]):
+        suffix += 1
+    middle = [index[t] for t in form[prefix:len(form) - suffix]]
+    return [word_index, kind, prefix, suffix, *middle]
+
+
+def pause_forms(text, ref, words, phonemize, WaqfSpec, phones_to_tj3, index, counts):
+    n = len(words)
+    def render(stops):
+        result = phonemize(text, edition='tanzil', ref=ref, waqf=WaqfSpec(stops=tuple(stops)))
+        rendered = {}
+        for segment in result.segments:
+            for i in {p.word_index for p in segment.phones}:
+                rendered[i] = phones_to_tj3([p for p in segment.phones if p.word_index == i], boundaries=False)
+        return rendered
+    stop, start, isolated = {n - 1: words[n - 1]}, {0: words[0]}, {}
+    for k in range(n - 1):
+        try:
+            rendered = render([k])
+            stop[k], start[k + 1] = rendered[k], rendered[k + 1]
+        except (ValueError, KeyError):
+            counts['unrenderedForms'] += 2
+    for k in range(n):
+        stops = [s for s in (k - 1, k) if 0 <= s < n - 1]
+        try:
+            isolated[k] = render(stops)[k]
+        except (ValueError, KeyError):
+            counts['unrenderedForms'] += 1
+    entries = []
+    for k, canonical in enumerate(words):
+        seen = [canonical]
+        for kind, table in enumerate((stop, start, isolated)):
+            form = table.get(k)
+            if not form or form in seen:
+                continue
+            assert all(2 <= index[t] < 37 for t in form), (ref, k, 'form token outside phone range')
+            seen.append(form)
+            entries.append(encode_form(k, kind, canonical, form, index))
+            counts[FORM_KINDS[kind] + 'Forms'] += 1
+    return entries
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--g2p', required=True, type=Path)
@@ -37,6 +92,7 @@ def main():
     sys.path.insert(0, str(root / 'src'))
     from quran_g2p.textbank import TextBank
     from quran_g2p.phonemize import phonemize
+    from quran_g2p.waqf import WaqfSpec
     from quran_g2p.tokenlayer_tj3 import TOKENS, INDEX, phones_to_tj3, phones_to_tj3_units
     bank = TextBank.load('tanzil')  # Official loader verifies its SHA-256 and basmala handling.
     assert bank.n_ayat == 6236 and len(TOKENS) == 38
@@ -47,7 +103,8 @@ def main():
     out = args.output
     (out / 'surahs').mkdir(parents=True, exist_ok=True)
     (out / 'attributes').mkdir(exist_ok=True)
-    surahs, attributes, word_spans, counts = {}, {}, [], dict(ayat=0, words=0, tokens=0, phones=0)
+    surahs, attributes, word_spans = {}, {}, []
+    counts = dict(ayat=0, words=0, tokens=0, phones=0, stopForms=0, startForms=0, isolatedForms=0, unrenderedForms=0)
     for ref in bank.refs():
         result = phonemize(bank.ayah(ref), edition='tanzil', ref=ref)
         assert len(result.segments) == 1
@@ -67,6 +124,9 @@ def main():
         bundle = surahs.setdefault(ref.surah, dict(format='quralingo.hafs-tj3/1', reading='ayah-end',
                         surah=ref.surah, vocabulary=TOKENS, source=source, ayahs={}))
         bundle['ayahs'][str(ref.ayah)] = encoded
+        entries = pause_forms(bank.ayah(ref), ref, words, phonemize, WaqfSpec, phones_to_tj3, INDEX, counts)
+        if entries:
+            bundle.setdefault('forms', {})[str(ref.ayah)] = entries
         word_spans.append(dict(surah=ref.surah, ayah=ref.ayah,
             textSha256=hashlib.sha256(bank.ayah(ref).encode('utf-8')).hexdigest(),
             spans=[[min(p.src_span[0] for p in phones if p.word_index == i),
@@ -111,7 +171,7 @@ def main():
         files[name] = dict(sha256=hashlib.sha256(data).hexdigest(), bytes=len(data))
     write_json(out / 'manifest.json', dict(format='quralingo.hafs-tj3-manifest/1', source=source,
         reading='ayah-end', config=asdict(HafsConfig()), counts=counts, files=files,
-        limitations=['Full ayah start to ayah-end waqf only; no automatic cropping or cross-ayah wasl.',
+        limitations=['Connected words describe full ayah start to ayah-end waqf; optional per-word stop/start/isolated forms are rendered with real mid-ayah stops. No cropping or cross-ayah wasl.',
                      'Source word indices must be reconciled with the host display edition.',
                      'Symbolic attributes are prescriptions, not calibrated scores.']))
     print(json.dumps(counts))

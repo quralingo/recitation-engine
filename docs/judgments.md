@@ -28,6 +28,14 @@ scorer, not empirically calibrated verdicts, and not religious rulings.
    of recitation correctness; the two SDKs derive it differently.
 5. Exact phoneme match with confidence >= .90 -> correct. A nonzero edit ratio
    <= .34 and confidence >= .95 -> incorrect. Everything else -> uncertain.
+   An exact match with one of the word's pause `forms` also counts as correct (and
+   sets `matchedForm`), but only when the take shows the matching pause: a stop
+   form needs a silence of at least 400 ms (`PAUSE_GAP_MS`) after the word, VAD
+   speech end or the end of the take; a start form needs such a silence before it
+   or the start of the take; an isolated form needs both. Otherwise the word is
+   judged against its connected phonemes. Incorrect judgments and letter mapping
+   always use the connected phonemes. The 400 ms gap is a conservative default
+   that still needs validation on real recordings.
    Missing words/audio -> uncertain, never automatically incorrect. Words beyond
    the recited prefix -> pending until final. Very different words remain uncertain
    to avoid calling unrelated/noisy audio a definite pronunciation error.

@@ -223,9 +223,14 @@ provenance fields and token IDs, but does not cryptographically authenticate imp
 JSON at runtime. Export/package tests verify manifest hashes before release.
 
 These files describe **full-ayah ibtida to ayah-end waqf**, with connected words
-inside each ayah, Hafs/Shatibiyyah and upstream default choices. They cannot be
-cropped to invent isolated-word pronunciation, arbitrary mid-ayah starts/stops or
-cross-ayah wasl. Word positions are the source engine's indices; reconcile them
+inside each ayah, Hafs/Shatibiyyah and upstream default choices. Each word may also
+carry `forms`: its **stop** (waqf after it), **start** (ibtida at it) and
+**isolated** pronunciations, rendered by the same pinned G2P with real mid-ayah
+stops rather than by cropping. A pause form counts as `correct` only on an exact
+match beside a matching pause (a silence of at least `PAUSE_GAP_MS`, 400 ms, or the
+edge of the take); such words report `matchedForm`. Without that pause the word is
+judged against its connected phonemes, so a vowel dropped inside connected
+recitation is still a mistake. Cross-ayah wasl is not covered. Word positions are the source engine's indices; reconcile them
 with your app's display edition before highlighting. See `docs/reference-data.md`.
 
 Educators can also provide free text as a display label with explicit expected
@@ -381,7 +386,9 @@ See [SDK upgrade notes](docs/upgrades.md) and the
 Pass `focusWordId` with `expected` containing the target and optional previous/next
 words. The returned `words` array contains only the target, so callers must merge
 it by ID, not its position in `expected`. The learner may say the target alone or
-include its neighbours. Neighbour results never determine success. Equal best
+include its neighbours. A target said on its own is matched against its isolated,
+stop or start form (e.g. ٱلرَّحْمَٰنِ alone is `ءaرaحمaaن`, not the connected `ءaرaحمaaنi`), using pauses from the whole take.
+Neighbour results never determine success. Equal best
 matches abstain; recognition is based on bounded word candidates, not arbitrary
 phoneme substrings. Keep failed/uncertain results unchanged in the host and finish
 a retry on speech end. The host owns attempt limits and contextual audio playback.

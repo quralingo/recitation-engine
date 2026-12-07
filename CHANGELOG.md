@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Accept G2P-rendered pause forms per word: stop (waqf after the word), start
+  (ibtida at the word) and isolated. A focused retry said on its own, or a
+  mid-ayah stop, can now be judged correct instead of failing against the
+  connected pronunciation. A pause form counts only on an exact match beside an
+  observed pause (>= 400 ms silence, VAD end or take edge); otherwise words are
+  judged against their connected phonemes as before.
+- Bundled Hafs data gains optional `forms` (46,011 stop, 10,541 start, 8,044
+  isolated) rendered by the pinned quran-g2p with real mid-ayah stops; connected
+  phonemes are byte-identical. `ExpectedWord.forms` and `WordFeedback.matchedForm`
+  are new optional fields; educator exercises may supply forms too.
+- Idea credit: the pronunciation-variant matching in Iam-Muslim/quran-tarteel.
+  No code or data was copied from it.
+
 ## 1.0.0
 
 First stable release. Same runtime behavior as 0.1.0-beta.14.

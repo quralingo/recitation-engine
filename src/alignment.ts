@@ -1,4 +1,4 @@
-import type { Decoded, ExpectedWord, Thresholds, Token, WordFeedback } from './types';
+import type { Decoded, ExpectedWord, Thresholds, Token, WordFeedback, WordFormKind } from './types';
 
 export const DEFAULT_THRESHOLDS: Readonly<Thresholds> = Object.freeze({
   correctConfidence: .90, incorrectConfidence: .95, maxIncorrectEditRatio: .34,
@@ -11,6 +11,32 @@ export const TRAILING_PAIR_MAX = 0.5;
 // Close an exactly matched last word once the decoder has settled it and this
 // much more audio has arrived with no new tokens.
 export const TRAILING_QUIET_MS = 600;
+// Silence between two heard words long enough to count as a stop (waqf). Pause
+// forms of a word are accepted only next to such a stop or the stream's edge.
+export const PAUSE_GAP_MS = 400;
+
+const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((p, i) => p === b[i]);
+const variants = (word: ExpectedWord) => [word.phonemes, ...(word.forms ?? []).map(form => form.phonemes)];
+
+/** Token indexes (into the bounded stream) that start or end at a stop. */
+interface Pauses { after: ReadonlySet<number>; before: ReadonlySet<number> }
+function pauses(decoded: Decoded, bar: number | null, endMs?: number, audioEndMs?: number): Pauses {
+  const after = new Set<number>(), before = new Set<number>();
+  const phones = decoded.tokens.map((token, index) => ({ token, index })).filter(p => p.token.id !== bar);
+  const settled = decoded.settled >= decoded.tokens.length;
+  phones.forEach(({ token, index }, k) => {
+    const previous = phones[k - 1], next = phones[k + 1];
+    if (!previous || token.firstMs - previous.token.lastMs >= PAUSE_GAP_MS) before.add(index);
+    if (next ? next.token.firstMs - token.lastMs >= PAUSE_GAP_MS : decoded.isFinal || settled && (
+      (endMs !== undefined && Number.isFinite(endMs) && endMs >= token.lastMs) ||
+      (audioEndMs !== undefined && Number.isFinite(audioEndMs) && audioEndMs - token.lastMs >= TRAILING_QUIET_MS))) after.add(index);
+  });
+  return { after, before };
+}
+function pauseFormFits(kind: WordFormKind, heard: HeardWord, pause: Pauses): boolean {
+  const stop = pause.after.has(heard.indexes.at(-1)!), start = pause.before.has(heard.indexes[0]!);
+  return kind === 'stop' ? stop : kind === 'start' ? start : stop && start;
+}
 
 export function thresholds(input: Partial<Thresholds> = {}): Thresholds {
   const t = { ...DEFAULT_THRESHOLDS, ...input };
@@ -50,15 +76,16 @@ export function editDistance(a: readonly string[], b: readonly string[]): number
 
 /** Global word alignment with a free unrecited suffix. Equal-cost paths suppress judgments. */
 function align(expected: readonly ExpectedWord[], decoded: Decoded,
-  bar: number | null, config: Thresholds = DEFAULT_THRESHOLDS): WordFeedback[] {
+  bar: number | null, config: Thresholds, pause: Pauses): WordFeedback[] {
   const heard = split(decoded, bar);
   const n = expected.length, m = heard.length;
   const costs = Array.from({length: n + 1}, () => new Array<number>(m + 1).fill(Infinity));
   const ways = Array.from({length: n + 1}, () => new Array<number>(m + 1).fill(0));
   const ops = Array.from({length: n + 1}, () => new Array<string>(m + 1).fill(''));
   costs[0]![0] = 0; ways[0]![0] = 1;
-  const distance = (i: number, j: number) => editDistance(expected[i]!.phonemes, heard[j]!.tokens.map(t => t.name)) /
-    Math.max(expected[i]!.phonemes.length, heard[j]!.tokens.length, 1);
+  // Pairing only: a word heard in any of its forms belongs to that word. Judging is stricter.
+  const distance = (i: number, j: number) => Math.min(...variants(expected[i]!).map(phonemes =>
+    editDistance(phonemes, heard[j]!.tokens.map(t => t.name)) / Math.max(phonemes.length, heard[j]!.tokens.length, 1)));
   for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
     if (!i && !j) continue;
     const candidates: [number, string, number][] = [];
@@ -98,14 +125,19 @@ function align(expected: readonly ExpectedWord[], decoded: Decoded,
         ? Math.min(...h.tokens.map(t => t.confidence!)) : null };
     if (!h) return { ...base, state: deleted.has(wi) || decoded.isFinal ? 'uncertain' : 'pending', committed: false,
       reason: deleted.has(wi) || decoded.isFinal ? 'missing_audio' : 'not_reached' };
-    const ratio = editDistance(word.phonemes, base.recognizedPhonemes) / Math.max(word.phonemes.length, 1);
-    const exactUnique = ratio === 0 && expected.filter(w =>
-      w.phonemes.length === word.phonemes.length && w.phonemes.every((p, i) => p === word.phonemes[i])).length === 1;
+    const heardNames = base.recognizedPhonemes;
+    // A pause form counts only beside the matching pause; otherwise judge the connected form,
+    // so dropping a vowel inside connected recitation is still a mistake.
+    const matchedForm = same(word.phonemes, heardNames) ? undefined
+      : word.forms?.find(form => same(form.phonemes, heardNames) && pauseFormFits(form.kind, h, pause))?.kind;
+    const ratio = matchedForm ? 0 : editDistance(word.phonemes, heardNames) / Math.max(word.phonemes.length, 1);
+    const exactUnique = ratio === 0 && expected.filter(w => variants(w).some(v => same(v, heardNames))).length === 1;
     const state = ambiguous && !exactUnique ? 'uncertain' : base.confidence === null ? 'uncertain'
       : ratio === 0 && base.confidence >= config.correctConfidence ? 'correct'
       : ratio > 0 && ratio <= config.maxIncorrectEditRatio && base.confidence >= config.incorrectConfidence ? 'incorrect' : 'uncertain';
-    if (!h.settled) return { ...base, state: 'pending', committed: false, provisionalState: state, reason: 'provisional' };
-    return { ...base, state, committed: state !== 'uncertain', reason: ambiguous && !exactUnique ? 'alignment_ambiguous'
+    const form = matchedForm && state === 'correct' ? { matchedForm } : {};
+    if (!h.settled) return { ...base, ...form, state: 'pending', committed: false, provisionalState: state, reason: 'provisional' };
+    return { ...base, ...form, state, committed: state !== 'uncertain', reason: ambiguous && !exactUnique ? 'alignment_ambiguous'
       : state === 'correct' ? 'match' : state === 'incorrect' ? 'substitution' : 'low_confidence' };
   });
 }
@@ -131,8 +163,8 @@ function exactBoundaries(expected: readonly ExpectedWord[], decoded: Decoded, ba
     let lastBar = -1;
     decoded.tokens.forEach((t, i) => { if (t.id === bar) lastBar = i; });
     const tail = decoded.tokens.slice(lastBar + 1).map(t => t.name);
-    const tailExact = quiet && expected.some(word => word.phonemes.length === tail.length &&
-      word.phonemes.every((phone, i) => phone === tail[i]));
+    const tailExact = quiet && expected.some(word => [word.phonemes, ...(word.forms ?? [])
+      .filter(form => form.kind !== 'start').map(form => form.phonemes)].some(v => same(v, tail)));
     if ((!paused && !tailExact) || last.id === bar) return decoded;
     return { ...decoded, tokens: [...decoded.tokens, { ...last, id: bar, name: '|', confidence: null }],
       settled: decoded.settled + 1 };
@@ -147,12 +179,13 @@ function exactBoundaries(expected: readonly ExpectedWord[], decoded: Decoded, ba
       if (!word.phonemes.every((phone, i) => phone === names[start + i])) continue;
       // Do not cut a longer reference word at an embedded shorter word.
       const end = start + word.phonemes.length;
-      const embedded = expected.some(other => other.phonemes.length > word.phonemes.length &&
-        other.phonemes.some((_, offset) => {
+      // That includes a pause form such as a start form ءa + word: the whole form was said.
+      const embedded = expected.some(other => variants(other).some(outer => outer.length > word.phonemes.length &&
+        outer.some((_, offset) => {
           const outerStart = start - offset;
-          return outerStart >= 0 && outerStart + other.phonemes.length <= names.length &&
-            other.phonemes.every((phone, i) => phone === names[outerStart + i]);
-        }));
+          return outerStart >= 0 && outerStart + outer.length <= names.length &&
+            outer.every((phone, i) => phone === names[outerStart + i]);
+        })));
       if (!embedded) { if (start > 0) boundaries.add(start); boundaries.add(end); }
     }
   }
@@ -174,13 +207,19 @@ function exactBoundaries(expected: readonly ExpectedWord[], decoded: Decoded, ba
 /** Tentative phones cannot influence a committed alignment. */
 export function alignWords(expected: readonly ExpectedWord[], decoded: Decoded,
   bar: number | null, config: Thresholds = DEFAULT_THRESHOLDS, endMs?: number, audioEndMs?: number): WordFeedback[] {
+  return alignStream(expected, decoded, bar, config, endMs, audioEndMs);
+}
+
+function alignStream(expected: readonly ExpectedWord[], decoded: Decoded, bar: number | null, config: Thresholds,
+  endMs?: number, audioEndMs?: number, pausesFor?: (bounded: Decoded) => Pauses): WordFeedback[] {
   decoded = exactBoundaries(expected, decoded, bar, endMs, audioEndMs);
-  const full = align(expected, decoded, bar, config);
+  const pause = pausesFor ? pausesFor(decoded) : pauses(decoded, bar, endMs, audioEndMs);
+  const full = align(expected, decoded, bar, config, pause);
   if (decoded.isFinal) return full;
   let lastBoundary = -1;
   for (let i = 0; i < decoded.settled; i++) if (decoded.tokens[i]?.id === bar) lastBoundary = i;
   const settled = align(expected, { ...decoded, tokens: decoded.tokens.slice(0, lastBoundary + 1),
-    settled: lastBoundary + 1 }, bar, config);
+    settled: lastBoundary + 1 }, bar, config, pause);
   return full.map((word, i) => {
     const stable = settled[i]!;
     if (stable.state !== 'pending') return stable;
@@ -197,14 +236,27 @@ export function alignFocusedWord(expected: readonly ExpectedWord[], targetId: st
   const bounded = exactBoundaries(expected, decoded, bar, endMs, audioEndMs);
   const heard = split(bounded, bar);
   if (!heard.length) return alignWords([target], decoded, bar, config, endMs, audioEndMs);
-  const candidates = heard.map(word => ({ word, cost: editDistance(target.phonemes, word.tokens.map(t => t.name)) /
-    Math.max(target.phonemes.length, word.tokens.length, 1) }));
+  const candidates = heard.map(word => ({ word, cost: Math.min(...variants(target).map(phonemes =>
+    editDistance(phonemes, word.tokens.map(t => t.name)) / Math.max(phonemes.length, word.tokens.length, 1))) }));
   const best = Math.min(...candidates.map(candidate => candidate.cost));
   const winners = candidates.filter(candidate => candidate.cost === best);
   const selected = winners[0]!.word;
-  const result = alignWords([target], { ...decoded, tokens: selected.tokens,
+  // Pauses come from the whole take: the retry word's neighbours decide whether it was said alone.
+  const pause = pauses(bounded, bar, endMs, audioEndMs);
+  const pausesFor = (sub: Decoded): Pauses => {
+    const after = new Set<number>(), before = new Set<number>();
+    let k = 0;
+    sub.tokens.forEach((token, i) => {
+      if (token.id === bar) return;
+      const index = selected.indexes[k++]!;
+      if (pause.after.has(index)) after.add(i);
+      if (pause.before.has(index)) before.add(i);
+    });
+    return { after, before };
+  };
+  const result = alignStream([target], { ...decoded, tokens: selected.tokens,
     settled: selected.settled ? selected.tokens.length : 0,
-    isFinal: decoded.isFinal || selected.settled }, bar, config)[0]!;
+    isFinal: decoded.isFinal || selected.settled }, bar, config, undefined, undefined, pausesFor)[0]!;
   if (winners.length > 1) return [{ ...result, state: 'uncertain', committed: false,
     provisionalState: undefined, reason: 'alignment_ambiguous' }];
   return [result];

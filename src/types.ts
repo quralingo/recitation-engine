@@ -1,10 +1,21 @@
 export type WordState = 'pending' | 'correct' | 'incorrect' | 'uncertain';
+/** stop: the reciter pauses after the word (waqf). start: the reciter begins at
+ * the word (ibtida). isolated: the word is said on its own, e.g. a focused retry. */
+export type WordFormKind = 'stop' | 'start' | 'isolated';
+export interface WordForm {
+  kind: WordFormKind;
+  /** Exact token names for this pause context, rendered by the same G2P as phonemes. */
+  phonemes: readonly string[];
+}
 export interface ExpectedWord {
   id: string;
   /** Display text only; never used to guess phonemes. */
   text?: string;
   /** Exact token names from this model's vocabulary, in recitation order. */
   phonemes: readonly string[];
+  /** Optional pronunciations at a pause. An exact match counts only when the audio
+   * shows the matching pause; otherwise the word is judged against phonemes. */
+  forms?: readonly WordForm[];
 }
 export interface ExpectedAyah {
   surah: number;
@@ -54,6 +65,8 @@ export interface WordFeedback {
   provisionalState?: Exclude<WordState, 'pending'>;
   confidence: number | null; startMs: number | null; endMs: number | null;
   expectedPhonemes: readonly string[]; recognizedPhonemes: string[];
+  /** Set when a correct word matched a pause form instead of expectedPhonemes. */
+  matchedForm?: WordFormKind;
   reason: 'not_reached' | 'provisional' | 'match' | 'substitution' | 'low_confidence' | 'alignment_ambiguous' | 'missing_audio';
 }
 export interface RecitationResult extends NativeChunk {
