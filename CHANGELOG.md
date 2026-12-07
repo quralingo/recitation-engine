@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0-beta.0
 
 - Accept G2P-rendered pause forms per word: stop (waqf after the word), start
   (ibtida at the word) and isolated. A focused retry said on its own, or a
